@@ -461,6 +461,8 @@ box.innerHTML=`<div class="secthead"><h2>Conta e sincronização</h2><span class
 host.appendChild(box);
 const q=id=>document.getElementById(id);
 let session=null,knownVersion=null,dirty=false,active=false,busy=false,checking=false,saveTimer=null,refreshTimer=null,pollTimer=null,lastSyncAt=0;
+const AUTH_SESSION_KEY='focus90_tab_auth_v1';
+function storeSession(){try{if(session?.refresh_token&&session?.access_token)sessionStorage.setItem(AUTH_SESSION_KEY,JSON.stringify(session));else sessionStorage.removeItem(AUTH_SESSION_KEY)}catch{}}
 const gate=document.createElement('div');gate.id='focus-auth-gate';gate.innerHTML=`<div class="focus-auth-shell"><div class="focus-auth-brand"><div class="focus-auth-mark">F90</div><h1>Focus90 <span>AI</span></h1><p>Planeje com clareza. Execute com foco. Evolua com consistência.</p><div class="focus-auth-chips"><span>Objetivos</span><span>Agenda 360º</span><span>FocusTime</span><span>Produtividade</span></div></div><div class="focus-auth-card"><h2>Acesse sua central</h2><p>Sua conta pessoal, seus planos e sua evolução em um só lugar.</p><label for="gate-email">E-mail</label><input id="gate-email" type="email" autocomplete="username" placeholder="seu@email.com"><label for="gate-pass">Senha</label><input id="gate-pass" type="password" autocomplete="current-password" placeholder="Sua senha"><button type="button" id="gate-login" class="btn">Entrar no Focus90</button><small id="gate-message" role="status">Acesso exclusivo à conta autorizada.</small></div></div>`;
 document.body.appendChild(gate);if(configured&&requireLogin)document.body.classList.add('focus-auth-required');
 const style=document.createElement('style');style.textContent=`
@@ -479,7 +481,7 @@ async function request(path,opts={},authorized=false){
  if(!res.ok){let payload={};try{payload=await res.json()}catch{}throw Error(payload.msg||payload.error_description||payload.message||`Serviço retornou ${res.status}`)}
  return res.status===204?null:res.json();
 }
-async function refresh(){if(!session?.refresh_token)return false;try{const next=await request('/auth/v1/token?grant_type=refresh_token',{method:'POST',body:JSON.stringify({refresh_token:session.refresh_token})});session=next;return true}catch{active=false;session=null;if(requireLogin)document.body.classList.add('focus-auth-required');log('Sessão expirada. Entre novamente.');ui();return false}}
+async function refresh(){if(!session?.refresh_token)return false;try{const next=await request('/auth/v1/token?grant_type=refresh_token',{method:'POST',body:JSON.stringify({refresh_token:session.refresh_token})});session=next;storeSession();return true}catch{active=false;session=null;storeSession();if(requireLogin)document.body.classList.add('focus-auth-required');log('Sessão expirada. Entre novamente.');ui();return false}}
 async function ensure(){if(!session)throw Error('Faça login primeiro.');if(Date.now()>(session.expires_at||0)*1000-90000){if(!(await refresh()))throw Error('Sua sessão expirou.')}}
 async function remote(){await ensure();const rows=await request('/rest/v1/focus90_snapshots?select=payload,updated_at&user_id=eq.'+encodeURIComponent(session.user.id),{},true);return rows[0]||null}
 function stopSync(){active=false;dirty=false;clearTimeout(saveTimer);clearInterval(pollTimer);clearInterval(refreshTimer);pollTimer=null;refreshTimer=null}
@@ -494,11 +496,11 @@ async function restore(row){const data=validateBackup(JSON.parse(JSON.stringify(
 async function cycle(){if(!active||busy||!session||checking)return;checking=true;try{const row=await remote();if(row?.updated_at!==knownVersion){resolve('Há uma versão mais recente na nuvem','Para evitar perda de dados, escolha qual cópia quer utilizar.');return}if(dirty){await saveRemote()}else{lastSyncAt=Date.now();ui()}}catch(e){log('Sem conexão com a nuvem. Dados locais preservados: '+e.message)}finally{checking=false}}
 function start(){if(pollTimer)clearInterval(pollTimer);pollTimer=setInterval(cycle,45000);if(refreshTimer)clearInterval(refreshTimer);refreshTimer=setInterval(async()=>{if(session)await ensure().catch(()=>{})},60000)}
 async function job(fn){if(busy)return;busy=true;ui();try{await fn()}catch(e){log('Não foi possível concluir: '+(e.message||'Falha desconhecida')+'. Seus dados locais estão preservados.')}finally{busy=false;ui()}}
-async function login(email,password){if(!configured)throw Error('Supabase não configurado.');if(!email||!password)throw Error('Informe e-mail e senha.');session=await request('/auth/v1/token?grant_type=password',{method:'POST',body:JSON.stringify({email,password})});if(!session.user?.id||!session.access_token)throw Error('Conta não autorizada.');knownVersion=null;document.body.classList.remove('focus-auth-required');q('cloud-email').value=email;const row=await remote();if(row){resolve('Dados encontrados na nuvem','Existe uma cópia salva em '+new Date(row.updated_at).toLocaleString('pt-BR')+'. Escolha a cópia correta antes de ativar a sincronização.')}else{resolve('Primeira sincronização','Ainda não existem dados na nuvem. Autorize o envio dos dados deste dispositivo para iniciar a sincronização.')}log('Autenticado. Selecione qual cópia utilizar para iniciar.');showView('progress');start();ui()}
+async function login(email,password){if(!configured)throw Error('Supabase não configurado.');if(!email||!password)throw Error('Informe e-mail e senha.');session=await request('/auth/v1/token?grant_type=password',{method:'POST',body:JSON.stringify({email,password})});if(!session.user?.id||!session.access_token)throw Error('Conta não autorizada.');storeSession();knownVersion=null;document.body.classList.remove('focus-auth-required');q('cloud-email').value=email;const row=await remote();if(row){resolve('Dados encontrados na nuvem','Existe uma cópia salva em '+new Date(row.updated_at).toLocaleString('pt-BR')+'. Escolha a cópia correta antes de ativar a sincronização.')}else{resolve('Primeira sincronização','Ainda não existem dados na nuvem. Autorize o envio dos dados deste dispositivo para iniciar a sincronização.')}log('Autenticado. Selecione qual cópia utilizar para iniciar.');showView('progress');start();ui()}
 q('cloud-login').onclick=()=>job(async()=>{const pass=q('cloud-pass').value;try{await login(q('cloud-email').value.trim(),pass)}finally{q('cloud-pass').value=''}});
 q('gate-login').onclick=()=>job(async()=>{const pass=q('gate-pass').value;try{await login(q('gate-email').value.trim(),pass)}finally{q('gate-pass').value=''}});
 q('gate-pass').addEventListener('keydown',e=>{if(e.key==='Enter')q('gate-login').click()});
-q('cloud-logout').onclick=()=>job(async()=>{stopSync();try{if(session)await request('/auth/v1/logout',{method:'POST'},true)}finally{session=null;knownVersion=null;if(requireLogin)document.body.classList.add('focus-auth-required');log('Você saiu. Acesso aos dados da nuvem encerrado.')}});
+q('cloud-logout').onclick=()=>job(async()=>{if(dirty&&!confirm('Existem alterações locais ainda não enviadas. Sair agora pode deixar sua cópia da nuvem desatualizada. Deseja sair mesmo assim?'))return;stopSync();try{if(session)await request('/auth/v1/logout',{method:'POST'},true)}finally{session=null;storeSession();knownVersion=null;if(requireLogin)document.body.classList.add('focus-auth-required');log('Você saiu. Acesso aos dados da nuvem encerrado.')}});
 q('cloud-use-remote').onclick=()=>job(async()=>{const row=await remote();if(!row){log('A nuvem ainda não tem dados. Use a cópia local.');return}if(!confirm('Usar dados da nuvem? Os dados deste navegador serão substituídos (uma cópia de segurança local será preservada).'))return;await restore(row)});
 q('cloud-use-local').onclick=()=>job(async()=>{if(!confirm('Usar a cópia deste dispositivo como fonte principal? Isso substituirá a versão da nuvem, caso exista.'))return;if(await saveRemote(true)){ready(knownVersion)}});
 q('cloud-upload').onclick=()=>job(async()=>{if(!confirm('Enviar esta cópia para a nuvem? Eventuais diferenças precisam ser resolvidas antes de sobrescrever.'))return;await saveRemote(false);if(!active&&knownVersion){ready(knownVersion)}});
@@ -506,6 +508,29 @@ q('cloud-download').onclick=()=>job(async()=>{const row=await remote();if(!row){
 const originalPersist=persist;persist=function(){originalPersist();if(!active||!session)return;dirty=true;clearTimeout(saveTimer);saveTimer=setTimeout(()=>{if(!busy)cycle()},2500)};
 window.addEventListener('online',()=>{if(active)cycle()});
 window.addEventListener('beforeunload',()=>{if(dirty)console.warn('Focus90: existem dados ainda não sincronizados.');});
-ui();if(!configured)log('Modo local. Para ativar o login e a nuvem, configure supabaseUrl e supabaseAnonKey em config.js.');
+async function resumeSession(){
+ if(!configured)return;
+ let stored=null;try{stored=JSON.parse(sessionStorage.getItem(AUTH_SESSION_KEY)||'null')}catch{}
+ if(!stored?.refresh_token||!stored?.access_token||!stored?.user?.id)return;
+ busy=true;ui();
+ try{
+  session=stored;
+  await ensure();
+  const verified=await request('/auth/v1/user',{},true);
+  if(!verified?.id||verified.id!==session.user.id)throw Error('Identidade não confirmada.');
+  q('cloud-email').value=verified.email||'';
+  const row=await remote();
+  document.body.classList.remove('focus-auth-required');
+  if(row){resolve('Dados encontrados na nuvem','Existe uma cópia salva em '+new Date(row.updated_at).toLocaleString('pt-BR')+'. Escolha a cópia correta para retomar a sincronização.')}
+  else{resolve('Primeira sincronização','Ainda não existem dados na nuvem. Autorize o envio dos dados deste dispositivo para começar.')}
+  log('Sessão restaurada nesta aba. Selecione a cópia para retomar a sincronização.');
+  showView('progress');start();
+ }catch(e){
+  session=null;storeSession();if(requireLogin)document.body.classList.add('focus-auth-required');
+  log('A sessão anterior não pôde ser restaurada. Entre novamente.');
+ }finally{busy=false;ui();}
+}
+ui();resumeSession();
+if(!configured)log('Modo local. Para ativar o login e a nuvem, configure supabaseUrl e supabaseAnonKey em config.js.');
 })();
 </script></body></html>
